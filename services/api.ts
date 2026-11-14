@@ -1,61 +1,207 @@
-import type { RolfKnotNames, Geometry, Invariants, GeometricLine, CrossingSpec, Handedness, MoveType } from './types'
-import type { AddTwistRequest } from './experiment'
+import type {
+  CrossingSpec, Experiment, ExperimentState, Geometry, Handedness, Invariants, KnotNotation,
+  OrientedStrand, RolfKnotNames, SignName,
+} from './types'
+import type { MoveRequest } from './experiment'
 
-const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ||
+export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ||
   (import.meta.env.DEV ? 'http://localhost:8080' : 'https://knots-backend-smjr.onrender.com')).replace(/\/$/, '');
 
-// Match the experiment controller's class-level @RequestMapping.
-const experimentsUrl = `${apiBaseUrl}/api/exp`;
+type RequestOptions = {
+  method?: 'GET' | 'POST'
+  params?: Record<string, string | number>
+  body?: unknown
+}
+
+/** Pull a readable message out of a Spring error response (JSON with message/error, or plain text). */
+async function errorMessage(res: Response, action: string): Promise<string> {
+  let detail = ''
+  try {
+    const text = await res.text()
+    try {
+      const payload = JSON.parse(text)
+      detail = payload?.message || payload?.error || text
+    } catch {
+      detail = text
+    }
+  } catch {
+    // No body to read.
+  }
+  return `Failed to ${action} (${res.status})${detail ? `: ${detail}` : ''}`
+}
+
+/** Send one request to the backend and parse the JSON response (undefined for an empty body). */
+async function request<T>(path: string, action: string, { method = 'GET', params, body }: RequestOptions = {}): Promise<T> {
+  const query = params ? `?${new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]))}` : ''
+  const res = await fetch(`${apiBaseUrl}${path}${query}`, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!res.ok) throw new Error(await errorMessage(res, action))
+  const text = await res.text()
+  return (text.trim() ? JSON.parse(text) : undefined) as T
+}
+
+// ── Knots ─────────────────────────────────────────────────────────────────
+
+export const fetchRolfNames = () => request<RolfKnotNames>('/api/knots/rolf_names', 'load knot names')
+
+export const fetchKnotId = (numCrossings: string, rolfIndex: string) =>
+  request<number>('/api/knots/knot_id', 'load knot id', { params: { num_crossings: numCrossings, rolf_index: rolfIndex } })
+
+/** The knot's stored FullNotation. */
+export const fetchFullNotation = (knotId: number) =>
+  request<KnotNotation>('/api/knots/full_notation', 'load the knot notation', { params: { knotId } })
+
+export const fetchInvariantInfo = (knotId: number) =>
+  request<Invariants>('/api/rolf/rolf_invariants', 'load invariant info', { params: { knotId } })
+
+/** Copies the knot's stored drawing into the backend's current diagram, then reads it back. */
+export async function fetchStoredGeometry(knotId: number): Promise<Geometry> {
+  await request<void>('/api/geom/switch_display', 'load the stored drawing', { method: 'POST', params: { knotId } })
+  return normalizeGeometry(await request<unknown>('/api/geom/diagram_info', 'load the stored drawing'))
+}
+
+// ── Moves (stateless: send the notation, get the changed notation back) ─────
+
+const moveRequest = <T>(endpoint: string, body: unknown, params?: Record<string, string | number>) =>
+  request<T>(`/api/moves/${endpoint}`, endpoint.replaceAll('_', ' '), { method: 'POST', body, params })
+
+export const performMirror = (fnList: KnotNotation) => moveRequest<KnotNotation>('mirror', fnList)
+export const performOrientationFlip = (fnList: KnotNotation) => moveRequest<KnotNotation>('orientation_flip', fnList)
+export const performAddTwist = (fnList: KnotNotation, strand: number, sign: SignName) =>
+  moveRequest<KnotNotation>('addTwist', fnList, { strand, sign })
+/** under / over are strands with their direction relative to the shared boundary (LongPair "x,y"). */
+export const performPoke = (fnList: KnotNotation, under: OrientedStrand, over: OrientedStrand) =>
+  moveRequest<KnotNotation>('addPoke', fnList, {
+    underStrandOriented: `${under.x},${under.y}`, overStrandOriented: `${over.x},${over.y}`,
+  })
+/** Slides the triangle bounded by these three strands (Reidemeister III). */
+export const performSlide = (fnList: KnotNotation, triangle: number[]) =>
+  moveRequest<KnotNotation>('Slide', { fnList, boundary: triangle, strand: null, cid: null })
+export const performSaddle = (fnList: KnotNotation, strand1: number, strand2: number) =>
+  moveRequest<KnotNotation>('saddle', fnList, { strand1, strand2 })
+/** Undo a twist (R1) at a twist crossing. */
+export const performRemTwist = (fnList: KnotNotation, cid: number) =>
+  moveRequest<KnotNotation>('remTwist', fnList, { cid })
+/** Undo a poke (R2) between its two crossings. */
+export const performRemPoke = (fnList: KnotNotation, cid1: number, cid2: number) =>
+  moveRequest<KnotNotation>('remPoke', fnList, { cid1, cid2 })
+/** Remove twists and pokes until none are left. */
+export const performRemPokesAndTwists = (fnList: KnotNotation) =>
+  moveRequest<KnotNotation>('remPokesAndTwists', fnList)
+/** Twist crossings, and pairs of crossings forming pokes, that can be removed right now. */
+export const fetchRemovable = (fnList: KnotNotation) =>
+  moveRequest<{ twists: number[]; pokes: OrientedStrand[] }>('removable', fnList)
+    .then(({ twists, pokes }) => ({ twists, pokes: pokes.map(({ x, y }) => [x, y] as [number, number]) }))
+
+/** Crossing change: swaps over and under at one crossing. */
+export const performCrossingChange = (fnList: KnotNotation, cid: number) =>
+  moveRequest<KnotNotation>('switch_placement', fnList, { cid })
+
+export const fetchOrientedBoundaries = (fnList: KnotNotation) =>
+  moveRequest<OrientedStrand[][]>('get_oriented_boundaries', fnList)
+export const fetchSlideableTriangles = (fnList: KnotNotation, boundaries: number[][]) =>
+  moveRequest<number[][]>('slideableList', { fnList, boundaries })
+/** Alexander polynomial and determinant (via SageMath) plus writhe for any notation. */
+export const calculateInvariants = (fnList: KnotNotation) =>
+  moveRequest<Invariants>('calculate_invariants', fnList)
+
+export async function fetchMoveOptions(fnList: KnotNotation) {
+  if (fnList.length === 0) return { boundaries: [], triangles: [], twists: [], pokes: [] }
+  const boundaries = await fetchOrientedBoundaries(fnList)
+  const [triangles, removable] = await Promise.all([
+    fetchSlideableTriangles(fnList, boundaries.map(b => b.map(s => s.x))),
+    fetchRemovable(fnList),
+  ])
+  return { boundaries, triangles, ...removable }
+}
+
+export type NotationMove =
+  | { move: 'mirror' | 'orientation_flip' }
+  | { move: 'crossingChange'; cid: number }
+  | { move: 'addTwist'; strand: number; sign: SignName }
+  | { move: 'addPoke'; under: OrientedStrand; over: OrientedStrand }
+  | { move: 'slide'; triangle: number[] }
+  | { move: 'saddle'; strand1: number; strand2: number }
+  | { move: 'remTwist'; cid: number }
+  | { move: 'remPoke'; cid1: number; cid2: number }
+  | { move: 'remPokesAndTwists' };
+
+export function applyNotationMove(fnList: KnotNotation, move: NotationMove): Promise<KnotNotation> {
+  switch (move.move) {
+    case 'mirror': return performMirror(fnList)
+    case 'orientation_flip': return performOrientationFlip(fnList)
+    case 'crossingChange': return performCrossingChange(fnList, move.cid)
+    case 'addTwist': return performAddTwist(fnList, move.strand, move.sign)
+    case 'addPoke': return performPoke(fnList, move.under, move.over)
+    case 'slide': return performSlide(fnList, move.triangle)
+    case 'saddle': return performSaddle(fnList, move.strand1, move.strand2)
+    case 'remTwist': return performRemTwist(fnList, move.cid)
+    case 'remPoke': return performRemPoke(fnList, move.cid1, move.cid2)
+    case 'remPokesAndTwists': return performRemPokesAndTwists(fnList)
+  }
+}
+
+export function describeNotationMove(move: NotationMove): string {
+  switch (move.move) {
+    case 'mirror': return 'Mirror'
+    case 'orientation_flip': return 'Flip orientation'
+    case 'crossingChange': return `Crossing change at C${move.cid}`
+    case 'addTwist': return `${move.sign === 'pos' ? 'Right' : 'Left'}-handed twist on S${move.strand}`
+    case 'addPoke': return `Poke S${move.under.x} under S${move.over.x}`
+    case 'slide': return `Slide triangle ${move.triangle.map(s => `S${s}`).join(', ')}`
+    case 'saddle': return `Saddle S${move.strand1} and S${move.strand2}`
+    case 'remTwist': return `Remove twist at C${move.cid}`
+    case 'remPoke': return `Remove poke C${move.cid1}, C${move.cid2}`
+    case 'remPokesAndTwists': return 'Remove all twists and pokes'
+  }
+}
+
+// ── Experiments ───────────────────────────────────────────────────────────
+
+const validExperimentId = (experimentId: number) => {
+  if (!Number.isSafeInteger(experimentId) || experimentId < 0) {
+    throw new Error('A valid experiment ID is required to run an experiment.')
+  }
+}
 
 export async function startExperiment(knotIds: number[]): Promise<number> {
-  const res = await fetch(`${experimentsUrl}/start_experiment`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(knotIds),
-  });
-  if (!res.ok) throw new Error(`Failed to start experiment (${res.status})`);
-  const body = await res.text();
-  if (!body.trim()) {
-    throw new Error('The experiment was started, but start_experiment must return its experiment ID before moves can run.');
+  const experimentId = await request<unknown>('/api/exp/start_experiment', 'start the experiment', { method: 'POST', body: knotIds })
+  if (typeof experimentId !== 'number' || !Number.isSafeInteger(experimentId) || experimentId < 0) {
+    throw new Error('The experiment was started, but the server returned an invalid experiment ID.')
   }
-  const payload = JSON.parse(body);
-  const experimentId = typeof payload === 'number' ? payload : payload?.experimentId;
-  if (!Number.isSafeInteger(experimentId) || experimentId < 0) {
-    throw new Error('The experiment was started, but the server returned an invalid experiment ID.');
-  }
-  return experimentId;
+  return experimentId
 }
 
-/** Submit the ordered requests using the backend's MoveRequest JSON format. */
-export async function runExperiment(experimentId: number, requests: readonly AddTwistRequest[]): Promise<void> {
-  if (!Number.isSafeInteger(experimentId) || experimentId < 0) {
-    throw new Error('A valid experiment ID is required to run an experiment.');
-  }
-  const params = new URLSearchParams({ experimentId: String(experimentId) });
-  const res = await fetch(`${experimentsUrl}/run_experiment?${params}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(requests),
-  });
-  if (!res.ok) throw new Error(`Failed to run experiment (${res.status})`);
+/** Applies the requests once, in order (one saved state per request). */
+export async function runExperimentNoGoal(experimentId: number, requests: readonly MoveRequest[]): Promise<void> {
+  validExperimentId(experimentId)
+  await request<void>('/api/exp/run_experiment_no_goal', 'run the experiment', { method: 'POST', params: { experimentId }, body: requests })
 }
 
-async function postExperimentMove(endpoint: string, params: Record<string, string>) {
-  const res = await fetch(`${experimentsUrl}/${endpoint}?${new URLSearchParams(params)}`, { method: 'POST' });
-  if (!res.ok) throw new Error(`Failed to perform move (${res.status})`);
+/**
+ * Repeats the requests until every invariant in goal matches (or 1000 passes). With branch, every
+ * fitting location becomes its own substate. Returns the states that reached the goal.
+ */
+export async function runExperimentWithGoal(experimentId: number, requests: readonly MoveRequest[], goal: Invariants, branch: boolean) {
+  validExperimentId(experimentId)
+  return request<ExperimentState[]>('/api/exp/run_experiment_with_goal', 'run the experiment', {
+    method: 'POST', params: { experimentId }, body: { moveRequests: requests, goal, branch },
+  })
 }
 
-export async function performMoveSingleInstance(experimentId: number, ogKnotId: number, stateNum: number, move: MoveType) {
-  await postExperimentMove('perform_move_single_instance', {
-    experimentId: String(experimentId), ogKnotId: String(ogKnotId), stateNum: String(stateNum), move,
-  });
-}
+export const fetchExperiment = (experimentId: number) =>
+  request<Experiment>('/api/exp/experiment', 'load the experiment', { params: { experimentId } })
 
-export async function performMoveForState(experimentId: number, stateNum: number, move: MoveType) {
-  await postExperimentMove('perform_move_for_state', {
-    experimentId: String(experimentId), stateNum: String(stateNum), move,
-  });
-}
+export const fetchExperimentStates = (experimentId: number) =>
+  request<ExperimentState[]>('/api/exp/experiment_states', 'load experiment states', { params: { experimentId } })
+
+export const fetchStateNotation = (experimentId: number, ogKnotId: number, stateNum: number, subStateNum: number) =>
+  request<KnotNotation>('/api/exp/state_notation', 'load the state diagram', { params: { experimentId, ogKnotId, stateNum, subStateNum } })
+
+// ── Stored drawings ───────────────────────────────────────────────────────
 
 type JsonRecord = Record<string, unknown>;
 
@@ -126,7 +272,23 @@ export function normalizeGeometry(payload: unknown): Geometry {
   });
 
   const crossing_specs: CrossingSpec[] = crossings.map((row): CrossingSpec => {
-    if (Array.isArray(row)) return row as Geometry['crossing_specs'][number];
+    if (Array.isArray(row)) {
+      const cid = asNumber(row[0], 'crossing_id');
+      const under = asNullableNumber(row[1], 'under_line');
+      const over = asNullableNumber(row[2], 'over_line');
+      if (row.length >= 5) return [cid, under, over, asNumber(row[3], 'crossing_x'), asNumber(row[4], 'crossing_y')];
+      if (under === null || over === null || !arrows[under] || !arrows[over]) {
+        throw new Error(`Crossing C${cid} is missing its position`);
+      }
+      // diagram_info_rolf returns triples; recover their line intersection.
+      const [a, b] = arrows[under].map(i => sortedVertices[i].position);
+      const [c, d] = arrows[over].map(i => sortedVertices[i].position);
+      const ux = b[0] - a[0], uy = b[1] - a[1], vx = d[0] - c[0], vy = d[1] - c[1];
+      const determinant = ux * vy - uy * vx;
+      if (determinant === 0) throw new Error(`Crossing C${cid} has parallel lines`);
+      const t = ((c[0] - a[0]) * vy - (c[1] - a[1]) * vx) / determinant;
+      return [cid, under, over, a[0] + t * ux, a[1] + t * uy];
+    }
     if (!isRecord(row)) throw new Error('Invalid crossing_specs row');
     const underLine = asNullableNumber(row.under_line, 'under_line');
     const overLine = asNullableNumber(row.over_line, 'over_line');
@@ -139,12 +301,7 @@ export function normalizeGeometry(payload: unknown): Geometry {
     ];
   }).sort((left, right) => left[0] - right[0]);
 
-  let handedness : Handedness;
-  if (payload.handedness != "L" && payload.handedness != "R") {
-    handedness = "R";
-  } else {
-    handedness = payload.handedness as Handedness;
-  }
+  const handedness: Handedness = payload.handedness === 'L' ? 'L' : 'R';
 
   return {
     vertex_positions: sortedVertices.map((vertex) => vertex.position),
@@ -152,96 +309,4 @@ export function normalizeGeometry(payload: unknown): Geometry {
     crossing_specs,
     handedness
   };
-}
-
-export async function fetchRolfNames(): Promise<RolfKnotNames> {
-  const res = await fetch(`${apiBaseUrl}/api/knots/rolf_names`);
-  const payload = await res.json();
-  if (!res.ok) {
-    throw new Error(payload?.error || 'Failed to load knot names');
-  }
-  return payload;
-};
-
-export async function fetchKnotId(num_crossings: string, rolf_index: string): Promise<number> {
-  const res = await fetch(`${apiBaseUrl}/api/knots/knot_id?num_crossings=${num_crossings}&rolf_index=${rolf_index}`);
-  const payload = await res.json();
-  if (!res.ok) {
-    throw new Error(payload?.error || 'Failed to load diagram id');
-  }
-  return payload;
-}
-
-export async function fetchDiagramId(num_crossings: string, rolf_index: string): Promise<number> {
-  const res = await fetch(`${apiBaseUrl}/api/knots/diagram_id?num_crossings=${num_crossings}&rolf_index=${rolf_index}`);
-  const payload = await res.json();
-  if (!res.ok) {
-    throw new Error(payload?.error || 'Failed to load diagram id');
-  }
-  return payload;
-}
-
-export async function fetchDiagramInfo(): Promise<Geometry> {
-  const res = await fetch(`${apiBaseUrl}/api/geom/diagram_info`);
-  const payload = await res.json();
-  if (!res.ok) {
-    throw new Error(payload?.error || 'Failed to load diagram info');
-  }
-  return normalizeGeometry(payload);
-};
-
-export async function fetchRolfDiagramInfo(diagramId: number): Promise<Geometry> {
-  const res = await fetch(`${apiBaseUrl}/api/geom/diagram_info?diagramId=${diagramId}`);
-  const payload = await res.json();
-  if (!res.ok) {
-    throw new Error(payload?.error || 'Failed to load diagram info');
-  }
-  return normalizeGeometry(payload);
-};
-
-export async function fetchInvariantInfo(knotId: number): Promise<Invariants> {
-  const res = await fetch(`${apiBaseUrl}/api/rolf/rolf_invariants?knotId=${knotId}`);
-  const payload = await res.json();
-  if (!res.ok) {
-    throw new Error(payload?.error || 'Failed to load invariant info');
-  }
-  return payload;
-};
-
-export async function postBaseGeometryInfo(knotId: number) {
-  const res = await fetch(`${apiBaseUrl}/api/geom/switch_display?knotId=${knotId}`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    throw new Error("Failed to copy geometry data");
-  }
-};
-
-export async function performMirrorGeometry() {
-  const res = await fetch(`${apiBaseUrl}/api/moves/mirror`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    throw new Error("Failed to create mirror knot");
-  }
-}
-
-export async function performOrientationFlipGeometry() {
-  const res = await fetch(`${apiBaseUrl}/api/moves/orientation_flip`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    throw new Error("Failed to flip knot orientation");
-  }
-}
-
-export async function performAddTwist(line: GeometricLine, handedness: string) {
-  const res = await fetch(`${apiBaseUrl}/api/knots/add_twist`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", },
-    body: JSON.stringify({ line, handedness }),
-  });
-  if (!res.ok) {
-    throw new Error("Failed to add twist");
-  }
 }

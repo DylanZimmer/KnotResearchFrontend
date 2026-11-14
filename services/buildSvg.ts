@@ -2,7 +2,8 @@
   // Returns an SVG string for a knot diagram from orthogonal projection data.
   // Usage: container.innerHTML = drawSvg(geometry);
 
-  import type { Geometry, NumPair } from "./types";
+  import type { Geometry, KnotNotation, NumPair } from "./types";
+  import { buildNotationSvg } from './notationSvg';
   import { Sign } from "./types";
 
   // ── geometry helpers ──────────────────────────────────────────────────────
@@ -33,8 +34,9 @@
 
   // ── main export ───────────────────────────────────────────────────────────
 
-  export function buildSvg({ vertex_positions, arrows, crossing_specs, handedness }: Geometry): string {
-    console.log("handedness inside buildSvg : ", handedness)
+  export function buildSvg(input: Geometry | KnotNotation): string {
+    if (Array.isArray(input)) return buildNotationSvg(input);
+    const { vertex_positions, arrows, crossing_specs, handedness } = input;
     const W = 500, H = 500, MARGIN = 60, STROKE = 10;
     const GAP_STROKE = 18, GAP_HALF = 18, FONT = 13;
     const INNER_W = W - 2 * MARGIN, INNER_H = H - 2 * MARGIN;
@@ -71,7 +73,7 @@
     // crossing_x / crossing_y carried in each CrossingSpec.
     // CrossingSpec = [crossing_id, under_line, over_line, crossing_x, crossing_y]
     const crossingPoints = new Map<number, NumPair>();
-    for (const [crossing_id, _under, _over, crossing_x, crossing_y] of crossing_specs) {
+    for (const [crossing_id, , , crossing_x, crossing_y] of crossing_specs) {
       crossingPoints.set(crossing_id, toSvg([crossing_x, crossing_y]));
     }
 

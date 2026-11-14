@@ -9,12 +9,18 @@ export type MoveType =
   | 'addTwist'
   | 'addPoke'
   | 'slide'
-  | 'saddle';
+  | 'saddle'
+  | 'remTwist'
+  | 'remPoke'
+  | 'remPokesAndTwists'
+  | 'switchPlacement';
 
 export enum Sign {
   Negative = -1,
   Positive = 1,
 }
+
+export type SignName = 'pos' | 'neg';
 
 export type CrossingSpec = [
   crossing_id: number,
@@ -26,19 +32,23 @@ export type CrossingSpec = [
 export type CrossingSpecs = CrossingSpec[];
 
 export type Placement = 'over' | 'under';
-export type Position = Placement;
 
-export interface FullNotationLine {
-  strand_id: number;
+/** One row of FullNotation as serialized by the Java backend: one strand passing through one crossing. */
+export interface KnotVisit {
+  knotId: number;
+  crossingId: number;
   placement: Placement;
-  arcs: [number, number];
-  crossing_id: number;
-  edges?: [number, number];
-  position?: Placement;
+  cidBefore: number;
+  cidAfter: number;
+  strandBefore: number;
+  strandAfter: number;
+  sign: SignName;
 }
+/** The FullNotation list (List<FullNotation> on the backend). */
+export type KnotNotation = KnotVisit[];
 
-export type FullNotationEntry = FullNotationLine;
-export type FullNotation = FullNotationLine[];
+/** LongPair from get_oriented_boundaries: x = strand, y = 1 if it runs with the boundary, 0 if against. */
+export type OrientedStrand = { x: number; y: number };
 
 export type Handedness = "R" | "L";
 
@@ -49,29 +59,39 @@ export type Geometry = {
   handedness?: Handedness
 };
 
-export type VertexAndArrow = {
-  point: number;
-  strand_x: number;
-  strand_y: number;
-  handedness: string | null;
-};
-export type VerticesAndArrows = VertexAndArrow[];
-
 export type RolfKnotName = {
   numCrossings: string
   rolfIndexes: string[]
 };
 export type RolfKnotNames = RolfKnotName[];
 
-export type Invariants = {
-  determinant: number;
-  alexander_polynomial: string;
-  jones_polynomial: string;
-}
+/** Values of com.knots.backend.models.dtos.InvariantType. */
+export const invariantTypes = ['Alexander_Polynomial', 'Determinant', 'Writhe'] as const;
+export type InvariantType = typeof invariantTypes[number];
 
-export type GeometricLine = {
-  cid1: number;
-  placement1: Placement;
-  cid2: number;
-  placement2: Placement;
-}
+/** InvariantsDto: only the invariants that are known are present. */
+export type Invariants = {
+  values: Partial<Record<InvariantType, string | number>>
+};
+
+export type ExperimentStateKey = {
+  experimentId: number
+  ogKnotId: number
+  stateNum: number
+  subStateNum: number
+};
+
+/** One saved state of an experiment (ExperimentStates entity). */
+export type ExperimentState = {
+  id: ExperimentStateKey
+  moveType: MoveType | null
+  experimentStatus: string | null
+  invariants: Invariants | null
+  parentSubStateNum: number | null
+  moveDetail: string | null
+};
+
+export type Experiment = {
+  experimentId: number
+  experimentStatus: string | null
+};

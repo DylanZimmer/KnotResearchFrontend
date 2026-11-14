@@ -1,26 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { defaultCrossingProperties, defaultStrandProperties } from '../services/experiment'
-import type { BuiltCrossing, CrossingProperties, FaceProperties, StrandProperties } from '../services/experiment'
+import type { BuiltCrossing, BuiltStrand, CrossingProperties, BoundaryProperties, StrandProperties } from '../services/experiment'
 
 type Props = {
-  kind: 'crossing' | 'strand' | 'face'
+  kind: 'crossing' | 'strand' | 'boundary'
   crossings: BuiltCrossing[]
+  strands: BuiltStrand[]
   onCreateCrossing: (properties: CrossingProperties) => void
   onCreateStrand: (properties: StrandProperties) => void
-  onCreateFace: (properties: FaceProperties) => void
+  onCreateBoundary: (properties: BoundaryProperties) => void
   onClose: () => void
 }
 
-export default function ExperimentBuilder({ kind, crossings, onCreateCrossing, onCreateStrand, onCreateFace, onClose }: Props) {
+export default function ExperimentBuilder({ kind, crossings, strands, onCreateCrossing, onCreateStrand, onCreateBoundary, onClose }: Props) {
   const panel = useRef<HTMLDivElement>(null)
   const handle = useRef<HTMLButtonElement>(null)
   const drag = useRef<{ pointerId: number; x: number; y: number; left: number; top: number } | null>(null)
   const [position, setPosition] = useState({ left: 24, top: 100 })
   const [strand, setStrand] = useState(defaultStrandProperties)
   const [crossing, setCrossing] = useState(defaultCrossingProperties)
-  const [sides, setSides] = useState('')
-  const objectLabel = kind === 'crossing' ? 'Crossing' : kind === 'strand' ? 'Strand' : 'Face'
+  const [numCrossings, setNumCrossings] = useState('')
+  const [strandIds, setStrandIds] = useState<string[]>([])
+  const [crossingIds, setCrossingIds] = useState<string[]>([])
+  const objectLabel = kind === 'crossing' ? 'Crossing' : kind === 'strand' ? 'Strand' : 'Boundary'
   const title = `Build ${objectLabel}`
 
   function move(left: number, top: number) {
@@ -89,10 +92,9 @@ export default function ExperimentBuilder({ kind, crossings, onCreateCrossing, o
         event.preventDefault()
         if (kind === 'crossing') onCreateCrossing(crossing)
         else if (kind === 'strand') {
-          if (!crossings.some((item) => item.id === strand.firstCrossingId) || !crossings.some((item) => item.id === strand.secondCrossingId)) return
           onCreateStrand(strand)
         }
-        else onCreateFace({ sides: sides === '' ? null : Number(sides) })
+        else onCreateBoundary({ strandIds: strandIds.length ? strandIds : null, crossingIds: crossingIds.length ? crossingIds : null, numCrossings: numCrossings === '' ? null : Number(numCrossings) })
       }}>
         {kind === 'crossing' ? <>
           <label htmlFor="builder-sign">Sign
@@ -107,23 +109,40 @@ export default function ExperimentBuilder({ kind, crossings, onCreateCrossing, o
           </label>
         </> : kind === 'strand' ? <>
           {(['firstCrossingId', 'secondCrossingId'] as const).map((field, index) => <label key={field} htmlFor={`builder-${field}`}>Crossing {index + 1}
-            <select id={`builder-${field}`} required value={strand[field]} onChange={(event) => setStrand({ ...strand, [field]: event.target.value })}>
-              <option value="" disabled>Select a crossing</option>
+            <select id={`builder-${field}`} value={strand[field]} onChange={(event) => setStrand({ ...strand, [field]: event.target.value })}>
+              <option value="">Any (null)</option>
               {crossings.map((item) => <option key={item.id} value={item.id}>{item.name} (Sign: {item.sign}; Role: {item.role})</option>)}
             </select>
           </label>)}
-          {crossings.length === 0 && <small>Build crossings first, then select the two crossings for this strand.</small>}
+          {crossings.length === 0 && <small>Crossings are optional. Leave either endpoint as Any.</small>}
           <label htmlFor="builder-orientation">Orientation
             <select id="builder-orientation" value={strand.orientation} onChange={(event) => setStrand({ ...strand, orientation: event.target.value as StrandProperties['orientation'] })}>
               <option value="any">Any</option><option value="with">With knot</option><option value="against">Against knot</option>
             </select>
           </label>
-        </> : <label htmlFor="builder-sides">Number of sides
-          <input id="builder-sides" type="number" min="1" step="1" placeholder="Any" value={sides} onChange={(event) => setSides(event.target.value)} />
-          <small>Leave blank for Any. A triangular face has 3 sides.</small>
-        </label>}
+        </> : <><label htmlFor="builder-numCrossings">Number of crossings
+          <input id="builder-numCrossings" type="number" min="0" step="1" placeholder="Any (null)" value={numCrossings} onChange={(event) => setNumCrossings(event.target.value)} />
+          <small>Leave blank for null (any number of crossings).</small>
+        </label>
+          {(['strand', 'crossing'] as const).map((type) => {
+            const ids = type === 'strand' ? strandIds : crossingIds
+            const setIds = type === 'strand' ? setStrandIds : setCrossingIds
+            const objects = type === 'strand' ? strands : crossings
+            return <div key={type}>
+              <p>{type === 'strand' ? 'Strands' : 'Crossings'}{ids.length === 0 ? ': Any (null)' : ''}</p>
+              {ids.map((id, index) => <div key={index}>
+                <select aria-label={`Boundary ${type} ${index + 1}`} value={id} onChange={(event) => setIds(ids.map((current, i) => i === index ? event.target.value : current))}>
+                  {objects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+                <button type="button" onClick={() => setIds(ids.filter((_, i) => i !== index))}>Remove</button>
+              </div>)}
+              <button type="button" disabled={!objects.length} onClick={() => setIds([...ids, objects[0].id])}>Add {type}</button>
+              {!objects.length && <small>Build a {type} to add it here.</small>}
+            </div>
+          })}
+        </>}
         <div className="experiment_builder_actions">
-          <button type="submit" className="experiment_add_knots" disabled={kind === 'strand' && (!strand.firstCrossingId || !strand.secondCrossingId)}>Create {objectLabel}</button>
+          <button type="submit" className="experiment_add_knots">Create {objectLabel}</button>
           <button type="button" className="algorithm_delete" onClick={onClose}>Cancel</button>
         </div>
       </form>
