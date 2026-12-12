@@ -86,6 +86,8 @@ test('experiments use the ExperimentsController routes and the goal request body
   await api.runExperimentWithGoal(12, moves, goal, true)
   assert.equal(requests.at(-1).url.pathname, '/api/exp/run_experiment_with_goal')
   assert.deepEqual(requests.at(-1).body, { moveRequests: moves, goal, branch: true })
+  await api.runExperimentWithGoal(12, moves, goal, true, 4)
+  assert.deepEqual(requests.at(-1).body, { moveRequests: moves, goal, branch: true, maxDepth: 4 })
   await api.fetchStateNotation(12, 7, 3, 2)
   assert.equal(requests.at(-1).url.pathname, '/api/exp/state_notation')
   assert.deepEqual(Object.fromEntries(requests.at(-1).url.searchParams), { experimentId: '12', ogKnotId: '7', stateNum: '3', subStateNum: '2' })

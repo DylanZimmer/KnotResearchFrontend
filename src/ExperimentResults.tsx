@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import * as api from '../services/api'
 import { buildSvg } from '../services/buildSvg'
-import { invariantLabels } from '../services/experiment'
-import { invariantTypes } from '../services/types'
-import type { ExperimentState, Invariants } from '../services/types'
+import { formatInvariants, formatMove } from '../services/experiment'
+import type { ExperimentState } from '../services/types'
 
 export type ExperimentRun = {
   experimentId: number
@@ -18,19 +17,6 @@ type Props = { run: ExperimentRun; knotName: (knotId: number) => string }
 const MAX_ROWS = 300
 const stateKey = (knot: number, state: number, sub: number) => `${knot}:${state}:${sub}`
 const keyOf = (state: ExperimentState) => stateKey(state.id.ogKnotId, state.id.stateNum, state.id.subStateNum)
-
-function formatInvariants(invariants: Invariants | null) {
-  if (!invariants) return '—'
-  return invariantTypes
-    .filter(type => invariants.values[type] !== undefined)
-    .map(type => `${invariantLabels[type]}: ${invariants.values[type]}`)
-    .join(', ') || '—'
-}
-
-function formatMove(state: ExperimentState) {
-  if (!state.moveType || state.moveType === 'startExperiment') return 'Start'
-  return state.moveDetail ? `${state.moveType} (${state.moveDetail})` : state.moveType
-}
 
 /** The states from the start state to this one, following parentSubStateNum back one level at a time. */
 function pathTo(state: ExperimentState, byKey: Map<string, ExperimentState>): ExperimentState[] {

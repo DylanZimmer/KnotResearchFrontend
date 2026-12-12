@@ -1,4 +1,4 @@
-import type { InvariantType, Invariants, MoveType, Placement } from './types'
+import type { ExperimentState, InvariantType, Invariants, MoveType, Placement } from './types'
 
 export type LocationType = 'strand' | 'crossing' | 'boundary'
 export type LocationArgument =
@@ -172,4 +172,19 @@ export function toGoal(draft: GoalDraft): Invariants {
   }
   if (Object.keys(values).length === 0) throw new Error('Choose at least one invariant for the goal.')
   return { values }
+}
+
+/** "Alexander polynomial: ..., Writhe: ..." for the invariants a state has, or a dash. */
+export function formatInvariants(invariants: Invariants | null) {
+  if (!invariants) return '—'
+  return (Object.keys(invariantLabels) as InvariantType[])
+    .filter(type => invariants.values[type] !== undefined)
+    .map(type => `${invariantLabels[type]}: ${invariants.values[type]}`)
+    .join(', ') || '—'
+}
+
+/** The move that produced a state ("Start" for the starting state). */
+export function formatMove(state: ExperimentState) {
+  if (!state.moveType || state.moveType === 'startExperiment') return 'Start'
+  return state.moveDetail ? `${state.moveType} (${state.moveDetail})` : state.moveType
 }

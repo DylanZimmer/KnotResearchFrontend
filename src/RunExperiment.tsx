@@ -146,6 +146,8 @@ function RunExperiment() {
   const [useGoal, setUseGoal] = useState(false)
   const [goalDraft, setGoalDraft] = useState<GoalDraft>(defaultGoalDraft)
   const [branch, setBranch] = useState(false)
+  const [useMaxDepth, setUseMaxDepth] = useState(false)
+  const [maxDepth, setMaxDepth] = useState('5')
   const [results, setResults] = useState<ExperimentRun | null>(null)
 
   // Knot IDs are consecutive in Rolfsen order (the knot ranges rely on this too), so a knot's
@@ -244,14 +246,18 @@ function RunExperiment() {
       // Check the moves and the goal before anything is saved on the server.
       const requests = toMoveRequests(algorithmRows, builtCrossings, builtStrands, builtBoundaries)
       const goal = useGoal ? toGoal(goalDraft) : null
+      const depthLimit = goal && useMaxDepth ? Number(maxDepth) : null
+      if (depthLimit !== null && (!Number.isInteger(depthLimit) || depthLimit < 1)) {
+        throw new Error('Max moves per branch must be a whole number, 1 or more.')
+      }
       const knotIds = knotRanges.flatMap(({ from, to }) =>
         Array.from({ length: to.knotId - from.knotId + 1 }, (_, index) => from.knotId + index))
       const startedId = await api.startExperiment(knotIds)
       setExperimentId(startedId)
       let goalStates = null
       if (goal) {
-        setRunStatus(`Experiment ${startedId}: repeating ${requests.length} moves until the goal is reached (up to 1000 passes${branch ? ', trying every location' : ''}). This can take a while...`)
-        goalStates = await api.runExperimentWithGoal(startedId, requests, goal, branch)
+        setRunStatus(`Experiment ${startedId}: repeating ${requests.length} moves until the goal is reached (up to ${depthLimit !== null ? `${depthLimit} moves per branch` : '1000 passes'}${branch ? ', trying every location' : ''}). This can take a while...`)
+        goalStates = await api.runExperimentWithGoal(startedId, requests, goal, branch, depthLimit)
       } else {
         setRunStatus(`Experiment ${startedId}: running ${requests.length} moves...`)
         await api.runExperimentNoGoal(startedId, requests)
@@ -416,6 +422,19 @@ function RunExperiment() {
               <input type="checkbox" checked={branch} disabled={running} onChange={(event) => setBranch(event.target.checked)} />
               Branch: try every place each move fits (finds every shortest way to the goal)
             </label>
+            <div className="experiment_depth_row">
+              <label className="experiment_inline_check">
+                <input type="checkbox" checked={useMaxDepth} disabled={running} onChange={(event) => setUseMaxDepth(event.target.checked)} />
+                Stop each branch after
+              </label>
+              <input type="number" min={1} step={1} aria-label="Max moves per branch" value={maxDepth}
+                disabled={running || !useMaxDepth} onChange={(event) => setMaxDepth(event.target.value)} />
+              <span>moves</span>
+            </div>
+            {useMaxDepth && <p className="experiment_help">
+              A knot that hasn't reached the goal after this many moves stops with "Stopped: Depth Limit Reached".
+              {branch ? ' With branching, that means no way within this many moves reaches the goal.' : ''}
+            </p>}
           </> : <p className="experiment_help">Without a goal, the steps run once, in order.</p>}
         </section>
         <section className="experiment_section">

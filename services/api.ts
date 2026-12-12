@@ -183,12 +183,14 @@ export async function runExperimentNoGoal(experimentId: number, requests: readon
 
 /**
  * Repeats the requests until every invariant in goal matches (or 1000 passes). With branch, every
- * fitting location becomes its own substate. Returns the states that reached the goal.
+ * fitting location becomes its own substate. maxDepth, if given, is the most moves any branch may
+ * use before that knot stops ("Stopped: Depth Limit Reached"). Returns the states that reached the goal.
  */
-export async function runExperimentWithGoal(experimentId: number, requests: readonly MoveRequest[], goal: Invariants, branch: boolean) {
+export async function runExperimentWithGoal(experimentId: number, requests: readonly MoveRequest[], goal: Invariants, branch: boolean,
+  maxDepth: number | null = null) {
   validExperimentId(experimentId)
   return request<ExperimentState[]>('/api/exp/run_experiment_with_goal', 'run the experiment', {
-    method: 'POST', params: { experimentId }, body: { moveRequests: requests, goal, branch },
+    method: 'POST', params: { experimentId }, body: { moveRequests: requests, goal, branch, ...(maxDepth === null ? {} : { maxDepth }) },
   })
 }
 

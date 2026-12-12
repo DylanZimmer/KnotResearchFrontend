@@ -312,7 +312,9 @@ function VisualComponent() {
     <div className="background visual_background">
       {knotLoading && (
         <div className="database_notice" role="status">
-          Connecting to the database may take a minute. Thanks for your patience while the knot data loads.
+          This site is hosted on a free plan that goes to sleep when it's inactive, so it can take a while to load.
+          Instructions for running it locally can be found{' '}
+          <a href="https://github.com/DylanZimmer/KnotResearch" target="_blank" rel="noopener noreferrer">here</a>.
         </div>
       )}
       {!knotLoading && loadError && (
