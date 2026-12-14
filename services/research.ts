@@ -1,6 +1,7 @@
 // Client for the AI_Service research loop (AI_Service/research/api.py).
 
-export const aiBaseUrl = (import.meta.env.VITE_AI_BASE_URL || 'http://localhost:8001').replace(/\/$/, '')
+// The deployed AI service. For local work, set VITE_AI_BASE_URL in KnotResearchFull/.env (read by `npm run dev` only).
+export const aiBaseUrl = (import.meta.env.VITE_AI_BASE_URL || 'https://kr-ai-service.onrender.com').replace(/\/$/, '')
 
 export type QuestionStatus = 'running' | 'paused' | 'stopped' | 'done'
 

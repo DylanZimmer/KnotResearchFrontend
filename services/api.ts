@@ -4,8 +4,8 @@ import type {
 } from './types'
 import type { MoveRequest } from './experiment'
 
-export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.DEV ? 'http://localhost:8080' : 'https://knots-backend-smjr.onrender.com')).replace(/\/$/, '');
+// The deployed backend. For local work, set VITE_API_BASE_URL in KnotResearchFull/.env (read by `npm run dev` only).
+export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || 'https://knots-backend-smjr.onrender.com').replace(/\/$/, '');
 
 type RequestOptions = {
   method?: 'GET' | 'POST'
